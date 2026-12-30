@@ -144,6 +144,22 @@
     </div>
   </main>
 
+  <!-- Save to Gallery / Download Modal -->
+  <div id="saveModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-3 backdrop-blur-sm">
+    <div class="flex max-h-[94dvh] w-full max-w-sm flex-col items-center gap-2.5 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-3 shadow-2xl">
+      <div class="flex w-full items-center justify-between">
+        <span class="text-xs font-extrabold text-emerald-300">حفظ الصورة على جهازك</span>
+        <button id="closeSaveModal" type="button" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-200">إغلاق ✕</button>
+      </div>
+      <img id="savePreviewImg" alt="معاينة البوستر النهائي" class="max-h-[58dvh] w-auto rounded-xl border border-slate-700 shadow-lg" />
+      <p class="text-center text-[11px] font-bold text-amber-300">اضغط مطوّلاً على الصورة بالأعلى ثم اختر «تنزيل الصورة / حفظ» للاستوديو مباشرة</p>
+      <div class="grid w-full grid-cols-2 gap-2">
+        <button id="shareSaveBtn" type="button" class="hidden rounded-xl bg-gradient-to-l from-sky-600 to-blue-500 py-2 text-xs font-black text-white shadow">مشاركة / حفظ</button>
+        <a id="directDownloadLink" download="fatah-62-poster.png" class="flex items-center justify-center rounded-xl bg-gradient-to-l from-emerald-600 to-green-500 py-2 text-xs font-black text-white shadow">تنزيل الملف</a>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="toast pointer-events-none fixed top-14 left-1/2 z-50 -translate-x-1/2 -translate-y-2 rounded-xl border border-emerald-500/50 bg-slate-900/95 px-3.5 py-2 text-xs font-bold text-emerald-300 opacity-0 shadow-2xl">
     تم!
@@ -1003,25 +1019,129 @@
 
     canvas.addEventListener('touchend', endDrag);
 
-    // Export clean PNG
-    document.getElementById('saveBtn').addEventListener('click', () => {
-      const out = document.createElement('canvas');
-      out.width = W;
-      out.height = H;
-      drawPoster(out.getContext('2d'), true);
-      out.toBlob((blob) => {
-        if (!blob) return;
-        const url = URL.createObjectURL(blob);
+    // Export clean PNG (reliable on Android Chrome, iOS Safari, Desktop & WebViews)
+    let currentSaveUrl = null;
+    const saveModal = document.getElementById('saveModal');
+    const savePreviewImg = document.getElementById('savePreviewImg');
+    const directDownloadLink = document.getElementById('directDownloadLink');
+    const shareSaveBtn = document.getElementById('shareSaveBtn');
+
+    document.getElementById('closeSaveModal').addEventListener('click', () => {
+      saveModal.classList.add('hidden');
+    });
+    saveModal.addEventListener('click', (e) => {
+      if (e.target === saveModal) saveModal.classList.add('hidden');
+    });
+
+    function buildSafeFileName() {
+      const cleaned = personName.trim()
+        .replace(/[^a-zA-Z0-9\u0600-\u06FF\s_-]/g, '')
+        .replace(/\s+/g, '-');
+      return `fatah-62-${cleaned || 'poster'}.png`;
+    }
+
+    function openSavePreview(blob, dataUrl, fileName) {
+      if (currentSaveUrl) {
+        try { URL.revokeObjectURL(currentSaveUrl); } catch (e) {}
+        currentSaveUrl = null;
+      }
+      const objectUrl = blob ? URL.createObjectURL(blob) : null;
+      currentSaveUrl = objectUrl;
+      const previewSrc = dataUrl || objectUrl;
+      savePreviewImg.src = previewSrc;
+      directDownloadLink.href = objectUrl || dataUrl;
+      directDownloadLink.download = fileName;
+
+      // Setup native Web Share API for direct Save to Photos / Share on mobile
+      if (blob && navigator.share && navigator.canShare) {
+        try {
+          const file = new File([blob], fileName, { type: 'image/png' });
+          if (navigator.canShare({ files: [file] })) {
+            shareSaveBtn.classList.remove('hidden');
+            directDownloadLink.parentElement.classList.add('grid-cols-2');
+            directDownloadLink.parentElement.classList.remove('grid-cols-1');
+            shareSaveBtn.onclick = async () => {
+              try {
+                await navigator.share({ files: [file], title: 'فتح 62' });
+              } catch (err) {
+                if (err && err.name !== 'AbortError') {
+                  showToast('اضغط مطوّلاً على الصورة للحفظ بالاستوديو');
+                }
+              }
+            };
+          } else {
+            shareSaveBtn.classList.add('hidden');
+            directDownloadLink.parentElement.classList.remove('grid-cols-2');
+            directDownloadLink.parentElement.classList.add('grid-cols-1');
+          }
+        } catch (e) {
+          shareSaveBtn.classList.add('hidden');
+          directDownloadLink.parentElement.classList.remove('grid-cols-2');
+          directDownloadLink.parentElement.classList.add('grid-cols-1');
+        }
+      } else {
+        shareSaveBtn.classList.add('hidden');
+        directDownloadLink.parentElement.classList.remove('grid-cols-2');
+        directDownloadLink.parentElement.classList.add('grid-cols-1');
+      }
+
+      saveModal.classList.remove('hidden');
+    }
+
+    function triggerRealDownload(href, fileName) {
+      try {
         const a = document.createElement('a');
-        const safe = (personName.trim() || 'fatah-62').replace(/\s+/g, '-');
-        a.href = url;
-        a.download = `فتح-62-${safe}.png`;
+        a.href = href;
+        a.download = fileName;
+        a.rel = 'noopener';
         document.body.appendChild(a);
         a.click();
         a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showToast('تم حفظ الصورة بجودة عالية!');
-      }, 'image/png', 1.0);
+      } catch (e) {
+        console.warn('Download click failed:', e);
+      }
+    }
+
+    document.getElementById('saveBtn').addEventListener('click', () => {
+      const saveBtn = document.getElementById('saveBtn');
+      const oldText = saveBtn.innerHTML;
+      saveBtn.disabled = true;
+      saveBtn.style.opacity = '0.7';
+
+      try {
+        const out = document.createElement('canvas');
+        out.width = W;
+        out.height = H;
+        drawPoster(out.getContext('2d'), true);
+        const fileName = buildSafeFileName();
+
+        let dataUrl = '';
+        try { dataUrl = out.toDataURL('image/png', 1.0); } catch (e) { console.warn('toDataURL failed:', e); }
+
+        out.toBlob((blob) => {
+          saveBtn.disabled = false;
+          saveBtn.style.opacity = '';
+          saveBtn.innerHTML = oldText;
+
+          if (!blob && !dataUrl) {
+            showToast('تعذر تجهيز الصورة للحفظ، جرّب إعادة اختيار صورتك');
+            return;
+          }
+
+          openSavePreview(blob, dataUrl, fileName);
+
+          // Automatically trigger download with a generous URL lifetime (60s) so mobile Download Manager finishes
+          const dlHref = currentSaveUrl || dataUrl;
+          triggerRealDownload(dlHref, fileName);
+          showToast('بدأ التنزيل — أو اضغط مطوّلاً على الصورة لحفظها بالاستوديو');
+        }, 'image/png', 1.0);
+      } catch (err) {
+        saveBtn.disabled = false;
+        saveBtn.style.opacity = '';
+        saveBtn.innerHTML = oldText;
+        console.error('Save error:', err);
+        showToast('حدث خطأ أثناء تجهيز الصورة للحفظ');
+      }
     });
 
     if (document.fonts && document.fonts.ready) {
